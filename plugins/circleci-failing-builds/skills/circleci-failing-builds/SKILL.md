@@ -5,14 +5,14 @@ description: Diagnose and fix failing CircleCI builds. Use when the user asks to
 
 # CircleCI Failing Build Resolution
 
-## Quick Start — Use the Script
+## Quick Start — Use the Bundled Script
 
-**Always use `cci-failed-logs` first.** It handles token auth, org/repo detection, pipeline discovery, and log fetching in a single non-interactive call.
+**Run the bundled `scripts/cci-failed-logs` first.** Resolve that path from this skill directory (in this repo: `plugins/circleci-failing-builds/skills/circleci-failing-builds/scripts/cci-failed-logs`; after install, the copy next to this `SKILL.md`). It reads a personal token, detects the GitHub project, and prints failed-step logs in one non-interactive call.
 
 ```bash
-CCI=~/Development/dotfiles/bin/cci-failed-logs
+CCI="<absolute path to scripts/cci-failed-logs>"
 
-# Latest failures on current branch (most common)
+# Latest failures on the current branch (most common)
 $CCI
 
 # Specific branch
@@ -21,23 +21,24 @@ $CCI --branch main
 # Specific job number (from a CircleCI URL — fastest, skips discovery)
 $CCI --job 333
 
+# Or pass the URL; org, repo, and job number are parsed from it
+$CCI --url 'https://app.circleci.com/pipelines/github/ORG/REPO/PIPELINE_NUM/workflows/WORKFLOW_ID/jobs/JOB_NUMBER'
+
 # Just list which jobs failed, no logs
 $CCI --summary
 
-# Limit log output per step (default: 200 lines)
+# Keep the last N log lines per failed step (default: 200)
 $CCI --max-lines 50
 ```
 
-**If the user provides a CircleCI URL**, extract the job number (last path segment) and use `--job`:
-```
-https://app.circleci.com/pipelines/github/ORG/REPO/PIPELINE_NUM/workflows/WORKFLOW_ID/jobs/JOB_NUMBER
-                                                                                             ^^^^^^^^^^
-$CCI --job JOB_NUMBER
-```
+Do not call `~/Development/dotfiles/bin/cci-failed-logs`. That helper is not in the dotfiles repo.
+
+**Auth and project.** The script uses `$CIRCLE_TOKEN` when set, otherwise the `token:` line in `~/.circleci/cli.yml` (or `$CIRCLECI_CLI_CONFIG`). It never prints the token. The project comes from `--project ORG/REPO`, the CircleCI URL, or `origin` when that remote is `github.com`. It calls the CircleCI v1.1 API (`/project/github/...`). Personal tokens often 404 on the v2 API, so stay on v1.1.
+
+Requires `curl` and `jq`.
 
 ### Output Format
 
-The script outputs structured, machine-readable text:
 ```
 project: Org/Repo
 branch: feature-branch
@@ -46,15 +47,19 @@ failed_jobs: 2
 
 === JOB: test-suite (#333) ===
 --- STEP: Run tests [failed] ---
-<log lines, truncated to --max-lines>
+<last N log lines>
 --- END STEP ---
 === END JOB ===
 ```
 
+`failed_jobs: 0` means the branch has no failed builds in the recent window. A green `idle` job is not a failure: some configs only run the real suite when a pipeline parameter such as `full_suite` or `overflow` is set, and otherwise run an idle echo job. Investigate a failed `validate` or `overflow-*` job. A red GitHub check is not automatically this lane — read the job name before fetching CircleCI logs.
+
+When several jobs in the newest failed workflow failed, the script prints each of them and skips older workflows.
+
 ## Workflow
 
-1. **Run the script** — start with `$CCI` or `$CCI --job NUMBER`
-2. **Read the failed step logs** — they're already filtered to just failures
+1. **Run the script** — start with `$CCI`, `$CCI --job NUMBER`, or `$CCI --url URL`
+2. **Read the failed step logs** — they're already filtered to failed, timed-out, infrastructure-failed, or canceled steps
 3. **Classify the failure** (see below)
 4. **Fix locally** — apply the minimal fix
 5. **Validate locally** — run the same command that failed in CI
@@ -67,29 +72,29 @@ failed_jobs: 2
 - **Dependency**: Check lockfiles, ensure versions are pinned correctly, run `bundle install` / `npm install` / equivalent.
 - **Config error**: Validate `.circleci/config.yml` syntax with `circleci config validate` if the CLI is installed.
 - **Timeout / flaky**: Identify if the failure is non-deterministic. If flaky, note it to the user rather than making speculative fixes.
+- **Idle lane**: The pipeline was not asked to run the suite. Say so. Don't change config to make the idle job do the primary lane's work.
 
 ## Fallback — Manual API Calls
 
-Only use raw API calls if the script fails or you need data it doesn't provide.
+Only use raw API calls if the script fails or you need data it doesn't provide. Take `ORG`/`REPO` from the git remote or the CircleCI URL, and the token from the environment. Do not hardcode a home-directory checkout.
 
 ```bash
-TOKEN=$(grep 'token:' ~/.circleci/cli.yml | awk '{print $2}')
+TOKEN="${CIRCLE_TOKEN:-$(awk '$1 == "token:" { gsub(/"/, "", $2); print $2; exit }' ~/.circleci/cli.yml)}"
 
-# v1.1 API (more reliable with personal tokens)
-# Get step-level detail for a specific job
+# v1.1 API (personal tokens; v2 often 404s)
 curl -sf -H "Circle-Token: $TOKEN" \
   "https://circleci.com/api/v1.1/project/github/ORG/REPO/JOB_NUMBER" \
   | jq '[.steps[] | select(.actions[0].status == "failed") | {name: .name, status: .actions[0].status, output_url: .actions[0].output_url}]'
 
-# Fetch log output from a failed step's output_url
-curl -s "OUTPUT_URL" | gunzip 2>/dev/null | jq -r '.[].message'
+# Fetch log output from a failed step's output_url (body may be gzipped JSON)
+curl -s -H "Circle-Token: $TOKEN" "OUTPUT_URL" | gzip -dc 2>/dev/null | jq -r '.[].message'
 
 # List recent failed builds for a branch
 curl -sf -H "Circle-Token: $TOKEN" \
   "https://circleci.com/api/v1.1/project/github/ORG/REPO/tree/BRANCH?limit=10&filter=failed"
 ```
 
-**IMPORTANT:** The v2 API often returns 404 with personal API tokens (`CCIPAT_...`). Always prefer v1.1. Note v1.1 uses `github` (not `gh`) as the VCS prefix.
+v1.1 uses `github` (not `gh`) as the VCS prefix. Don't echo `$TOKEN`.
 
 ## Safety
 
