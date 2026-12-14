@@ -85,17 +85,6 @@
       "homepage": "https://github.com/MikeSilvis/ai-skills/tree/main/plugins/coolify-disk-cleanup"
     },
     {
-      "name": "github-pr-comment-resolution",
-      "description": "Help resolve GitHub pull request review comments using the GitHub CLI (`gh`). Use when the user asks to address, resolve, or summarize PR comments, update code accordingly, and optionally draft or post replies back to GitHub.",
-      "author": {
-        "name": "Mike Silvis",
-        "url": "https://github.com/MikeSilvis"
-      },
-      "category": "development",
-      "source": "./plugins/github-pr-comment-resolution",
-      "homepage": "https://github.com/MikeSilvis/ai-skills/tree/main/plugins/github-pr-comment-resolution"
-    },
-    {
       "name": "implement-audit-issues",
       "description": "Implement the GitHub issues created or refined by an audit using multiple focused subagents — pulls the issues, groups them by priority (P0 correctness/security → P3 developer experience) and system area, dispatches non-overlapping workstream subagents, and ships small reviewable PRs with validation. Use when the user says \"Implement Audit Issues Using Fable 5 Extra Subagents\", \"implement the audit issues\", \"work through the audit issues\", or invokes `/msilvis:implement-audit-issues`.",
       "author": {
@@ -116,17 +105,6 @@
       "category": "development",
       "source": "./plugins/ios-simulator",
       "homepage": "https://github.com/MikeSilvis/ai-skills/tree/main/plugins/ios-simulator"
-    },
-    {
-      "name": "manage-skills",
-      "description": "Create, edit, or manage Claude/Codex/Cursor AI skills. Use when the user wants to add, update, or remove skills or agent instructions.",
-      "author": {
-        "name": "Mike Silvis",
-        "url": "https://github.com/MikeSilvis"
-      },
-      "category": "development",
-      "source": "./plugins/manage-skills",
-      "homepage": "https://github.com/MikeSilvis/ai-skills/tree/main/plugins/manage-skills"
     },
     {
       "name": "perf-audit",
@@ -171,17 +149,6 @@
       "category": "development",
       "source": "./plugins/react-view-transitions",
       "homepage": "https://github.com/MikeSilvis/ai-skills/tree/main/plugins/react-view-transitions"
-    },
-    {
-      "name": "repo-setup",
-      "description": "Set up a new or cloned repository for local development. Use when the user asks to scaffold a new project, bootstrap a repo, set up local dev environment, configure local domains/proxy, or get a project running locally.",
-      "author": {
-        "name": "Mike Silvis",
-        "url": "https://github.com/MikeSilvis"
-      },
-      "category": "development",
-      "source": "./plugins/repo-setup",
-      "homepage": "https://github.com/MikeSilvis/ai-skills/tree/main/plugins/repo-setup"
     },
     {
       "name": "site-modernize",

@@ -48,14 +48,14 @@ plugins.
 
 ### Cursor
 
-Cursor doesn't have a plugin marketplace yet, so you copy the skill body into
-the project's rules directory:
+Cursor loads skills from `~/.cursor/skills/` and from `.cursor/skills/` in a
+project. To try one skill in a single repo:
 
 ```sh
 skill=bug-bash
-mkdir -p .cursor/rules
+mkdir -p ".cursor/skills/$skill"
 curl -fsSL "https://raw.githubusercontent.com/MikeSilvis/ai-skills/main/plugins/$skill/skills/$skill/SKILL.md" \
-  -o ".cursor/rules/$skill.mdc"
+  -o ".cursor/skills/$skill/SKILL.md"
 ```
 
 ## Catalog
@@ -67,20 +67,17 @@ curl -fsSL "https://raw.githubusercontent.com/MikeSilvis/ai-skills/main/plugins/
 | `bug-bash` | Dump a batch of bugs/changes and have them grouped into parallel workstreams. |
 | `code-quality` | Run a broad review + simplify + fix pass on a repo. |
 | `code-quality-ship` | Run the quality pass and auto-merge when CI is green and the change is simple. |
-| `github-pr-comment-resolution` | Triage PR review comments, update code, draft/post replies. |
 | `pr-test-runner` | Parse a PR `## Test plan` checklist, execute it, fix failures, update the PR. |
 | `stacked-prs` | Split a large change into a stack of small, dependent PRs with the `gh-stack` extension. |
 | `submit-pr` | Draft a PR, hand it back for review, then mark it ready and post the Slack notification. |
 | `implement-audit-issues` | Work through audit-generated GitHub issues with parallel subagents, grouped by priority and system area. |
 | `qa-run` | Run a visual + functional QA pass on a web app, fix issues, open a PR. |
-| `repo-setup` | Bootstrap a cloned or new repo for local development. |
-| `manage-skills` | Create, edit, or organize Claude/Codex/Cursor skills. |
 
 ### Ops, CI, & performance
 
 | Skill | Use when you want to… |
 | --- | --- |
-| `circleci-failing-builds` | Investigate and fix broken CircleCI jobs. |
+| `circleci-failing-builds` | Investigate and fix broken CircleCI jobs with the bundled log script. |
 | `perf-audit` | Find slow Next.js routes using bundle size, Web Vitals, and PostHog signals. |
 | `coolify` | Drive a Coolify dashboard via Playwright (deploys, status, logs, settings). |
 | `coolify-disk-cleanup` | Free disk space on a Coolify server through its web terminal. |
@@ -118,6 +115,7 @@ curl -fsSL "https://raw.githubusercontent.com/MikeSilvis/ai-skills/main/plugins/
 Most skills are plain instructions, but some lean on outside tools:
 
 - **GitHub / PR skills** — expect `gh` CLI installed and logged in.
+- **`circleci-failing-builds`** — expects `curl`, `jq`, and a CircleCI personal token in `$CIRCLE_TOKEN` or `~/.circleci/cli.yml`. Log fetching is the bundled `scripts/cci-failed-logs`.
 - **`qa-run`, `coolify`, `site-modernize`** — drive a browser via Playwright.
 - **`perf-audit`** — expects PostHog signal access when backend events are in scope.
 - **`android-emulator`** — requires Android SDK platform tools (`adb`) and, for

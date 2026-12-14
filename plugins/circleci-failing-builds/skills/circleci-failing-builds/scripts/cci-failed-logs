@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# Fetch failed CircleCI job logs for a GitHub project.
+# Token: $CIRCLE_TOKEN, otherwise the token: line in ~/.circleci/cli.yml.
+# Project: --project, a CircleCI URL, or the origin remote. No checkout path
+# is assumed.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: cci-failed-logs [--branch NAME] [--job NUMBER] [--project ORG/REPO]
+                       [--url URL] [--summary] [--max-lines N]
+
+Print failed CircleCI jobs for the current branch, or one job by number.
+A bare CircleCI job URL is accepted in place of --url.
+
+Token: $CIRCLE_TOKEN, otherwise the token: line in ~/.circleci/cli.yml
+(or $CIRCLECI_CLI_CONFIG). Project: --project, the URL, or origin on
+github.com. Uses the CircleCI v1.1 API, which accepts personal tokens.
+EOF
+}
+
+MAX_LINES=200
+SUMMARY=0
+BRANCH=""
+JOB=""
+PROJECT=""
+URL=""
+
+die() {
+  echo "cci-failed-logs: $*" >&2
+  exit 1
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --branch)
+      [[ $# -ge 2 ]] || die "--branch needs a name"
+      BRANCH="$2"
+      shift 2
+      ;;
+    --job)
+      [[ $# -ge 2 ]] || die "--job needs a number"
+      JOB="$2"
+      shift 2
+      ;;
+    --project)
+      [[ $# -ge 2 ]] || die "--project needs ORG/REPO"
+      PROJECT="$2"
+      shift 2
+      ;;
+    --url)
+      [[ $# -ge 2 ]] || die "--url needs a CircleCI URL"
+      URL="$2"
+      shift 2
+      ;;
+    --summary) SUMMARY=1; shift ;;
+    --max-lines)
+      [[ $# -ge 2 ]] || die "--max-lines needs a number"
+      MAX_LINES="$2"
+      shift 2
+      ;;
+    --) shift; break ;;
+    -*)
+      echo "unknown flag: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      if [[ "$1" == *circleci.com* ]]; then
+        URL="$1"
+        shift
+      else
+        die "unexpected argument: $1"
+      fi
+      ;;
+  esac
+done
+
+[[ "$MAX_LINES" =~ ^[0-9]+$ ]] || die "--max-lines must be a non-negative integer"
+if [[ -n "$JOB" ]]; then
+  [[ "$JOB" =~ ^[0-9]+$ ]] || die "--job must be a build number"
+fi
+
+command -v curl >/dev/null 2>&1 || die "missing required command: curl"
+command -v jq >/dev/null 2>&1 || die "missing required command: jq"
+
+read_token() {
+  if [[ -n "${CIRCLE_TOKEN:-}" ]]; then
+    printf '%s' "$CIRCLE_TOKEN"
+    return
+  fi
+  local file="${CIRCLECI_CLI_CONFIG:-$HOME/.circleci/cli.yml}"
+  [[ -f "$file" ]] || die "no CircleCI token. Set CIRCLE_TOKEN or add a token: line to $file"
+  local token
+  token=$(awk '
+    $1 == "token:" {
+      val = $2
+      gsub(/^["'\'']|["'\'']$/, "", val)
+      print val
+      exit
+    }
+  ' "$file")
+  [[ -n "$token" ]] || die "no token: entry in $file"
+  printf '%s' "$token"
+}
+
+parse_circle_url() {
+  local url="$1"
+  local org repo job
+  if [[ "$url" =~ pipelines/(github|gh)/([^/]+)/([^/]+)/.*/jobs/([0-9]+) ]]; then
+    org="${BASH_REMATCH[2]}"
+    repo="${BASH_REMATCH[3]}"
+    job="${BASH_REMATCH[4]}"
+  elif [[ "$url" =~ circleci.com/(gh|github)/([^/]+)/([^/]+)/([0-9]+) ]]; then
+    org="${BASH_REMATCH[2]}"
+    repo="${BASH_REMATCH[3]}"
+    job="${BASH_REMATCH[4]}"
+  else
+    die "could not parse a GitHub project and job number from: $url"
+  fi
+  if [[ -z "$PROJECT" ]]; then
+    PROJECT="${org}/${repo}"
+  fi
+  if [[ -z "$JOB" ]]; then
+    JOB="$job"
+  fi
+}
+
+detect_project() {
+  [[ -n "$PROJECT" ]] && return
+  local remote org repo
+  remote=$(git remote get-url origin 2>/dev/null || true)
+  [[ -n "$remote" ]] || die "could not detect a project. Pass --project ORG/REPO or run inside a checkout with origin."
+  if [[ "$remote" =~ github.com[:/]([^/]+)/([^/]+)$ ]]; then
+    org="${BASH_REMATCH[1]}"
+    repo="${BASH_REMATCH[2]}"
+    repo="${repo%.git}"
+  else
+    die "origin is not a github.com remote (${remote}). Pass --project ORG/REPO."
+  fi
+  PROJECT="${org}/${repo}"
+}
+
+detect_branch() {
+  [[ -n "$BRANCH" || -n "$JOB" ]] && return
+  BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  [[ -n "$BRANCH" && "$BRANCH" != "HEAD" ]] || die "detached HEAD and no --branch. Pass --branch NAME."
+}
+
+TOKEN=$(read_token)
+[[ -n "$URL" ]] && parse_circle_url "$URL"
+detect_project
+detect_branch
+
+ORG="${PROJECT%%/*}"
+REPO="${PROJECT#*/}"
+[[ "$PROJECT" == */* && -n "$ORG" && -n "$REPO" && "$REPO" != "$PROJECT" ]] || die "project must look like ORG/REPO (got ${PROJECT})"
+
+api_get() {
+  local path="$1"
+  local tmp code
+  tmp=$(mktemp)
+  code=$(curl -sS -o "$tmp" -w '%{http_code}' \
+    -H "Circle-Token: ${TOKEN}" \
+    -H "Accept: application/json" \
+    "https://circleci.com/api/v1.1/project/github/${ORG}/${REPO}${path}") || {
+    rm -f "$tmp"
+    die "request failed for ${path}"
+  }
+  if [[ "$code" != "200" ]]; then
+    rm -f "$tmp"
+    die "CircleCI API ${code} for github/${ORG}/${REPO}${path}. Confirm the project is on CircleCI and this token can see it. Personal tokens use the v1.1 API."
+  fi
+  cat "$tmp"
+  rm -f "$tmp"
+}
+
+print_step_log() {
+  local output_url="$1"
+  local tmp code
+  if [[ -z "$output_url" || "$output_url" == "null" ]]; then
+    echo "(no log URL)"
+    return
+  fi
+  tmp=$(mktemp)
+  code=$(curl -sS -o "$tmp" -w '%{http_code}' -H "Circle-Token: ${TOKEN}" "$output_url") || code="000"
+  if [[ "$code" != "200" ]]; then
+    rm -f "$tmp"
+    echo "(log fetch failed: HTTP ${code})"
+    return
+  fi
+  local decoded
+  decoded=$(mktemp)
+  if gzip -t "$tmp" 2>/dev/null; then
+    gzip -dc "$tmp" >"$decoded"
+  else
+    cp "$tmp" "$decoded"
+  fi
+  rm -f "$tmp"
+  if jq -e 'type == "array"' >/dev/null 2>&1 <"$decoded"; then
+    jq -r '.[] | .message // empty' <"$decoded" | tail -n "$MAX_LINES"
+  else
+    tail -n "$MAX_LINES" <"$decoded"
+  fi
+  rm -f "$decoded"
+}
+
+print_build() {
+  local build_json="$1"
+  local job_num job_name
+  job_num=$(jq -r '.build_num' <<<"$build_json")
+  job_name=$(jq -r '.workflows.job_name // .subject // "job"' <<<"$build_json")
+  echo "=== JOB: ${job_name} (#${job_num}) ==="
+
+  local failed
+  failed=$(jq -c '
+    [ .steps[]?
+      | .name as $step
+      | .actions[]?
+      | select(.status == "failed" or .status == "timedout" or .status == "infrastructure_fail" or .status == "canceled")
+      | {step: $step, status: .status, output_url: (.output_url // "")}
+    ] | .[]
+  ' <<<"$build_json")
+
+  if [[ -z "$failed" ]]; then
+    local status
+    status=$(jq -r '.status // "unknown"' <<<"$build_json")
+    echo "(no failed steps; job status: ${status})"
+    echo "=== END JOB ==="
+    return
+  fi
+
+  while IFS= read -r row; do
+    [[ -n "$row" ]] || continue
+    local step status output_url
+    step=$(jq -r '.step' <<<"$row")
+    status=$(jq -r '.status' <<<"$row")
+    output_url=$(jq -r '.output_url' <<<"$row")
+    echo "--- STEP: ${step} [${status}] ---"
+    if [[ "$SUMMARY" == 0 ]]; then
+      print_step_log "$output_url"
+    fi
+    echo "--- END STEP ---"
+  done <<<"$failed"
+  echo "=== END JOB ==="
+}
+
+print_header() {
+  local branch="$1" pipeline="$2" count="$3"
+  echo "project: ${ORG}/${REPO}"
+  echo "branch: ${branch}"
+  echo "pipeline: ${pipeline}"
+  echo "failed_jobs: ${count}"
+  echo
+}
+
+if [[ -n "$JOB" ]]; then
+  build=$(api_get "/${JOB}")
+  branch_name=$(jq -r '.branch // empty' <<<"$build")
+  [[ -n "$BRANCH" ]] && branch_name="$BRANCH"
+  pipeline=$(jq -r '.workflows.workflow_id // .vcs_revision // ""' <<<"$build")
+  status=$(jq -r '.status // ""' <<<"$build")
+  if [[ "$status" == "failed" || "$status" == "timedout" || "$status" == "infrastructure_fail" || "$status" == "canceled" ]]; then
+    count=1
+  else
+    count=0
+  fi
+  print_header "${branch_name}" "${pipeline}" "${count}"
+  print_build "$build"
+  exit 0
+fi
+
+encoded_branch=$(jq -nr --arg v "$BRANCH" '$v|@uri')
+builds=$(api_get "/tree/${encoded_branch}?limit=30&filter=failed")
+jq -e 'type == "array"' >/dev/null <<<"$builds" || die "unexpected CircleCI response (expected a list of builds)"
+
+count_all=$(jq 'length' <<<"$builds")
+if [[ "$count_all" == "0" ]]; then
+  print_header "$BRANCH" "" 0
+  exit 0
+fi
+
+key=$(jq -r '.[0].workflows.workflow_id // .[0].vcs_revision // empty' <<<"$builds")
+selected=$(jq -c --arg key "$key" '
+  [ .[] | select((.workflows.workflow_id // .vcs_revision // "") == $key) ]
+' <<<"$builds")
+selected_count=$(jq 'length' <<<"$selected")
+pipeline=$(jq -r '.[0].workflows.workflow_id // .[0].vcs_revision // ""' <<<"$selected")
+print_header "$BRANCH" "$pipeline" "$selected_count"
+
+jq -c '.[]' <<<"$selected" | while IFS= read -r build; do
+  print_build "$build"
+done
